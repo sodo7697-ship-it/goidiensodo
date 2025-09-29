@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Trích Xuất Dữ Liệu Người Dùng</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      background-color: #f9f9f9;
+    }
+    .top-panel {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      background: #f9f9f9;
+      padding: 20px;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+      z-index: 100;
+      max-height: 50vh;
+      overflow-y: auto;
+    }
+    .content {
+      margin-top: 40px; /* Đảm bảo không bị top-panel đè */
+      padding: 20px;
+    }
+    textarea, input {
+      width: 100%;
+      padding: 10px;
+      margin-bottom: 15px;
+      font-size: 14px;
+      box-sizing: border-box;
+    }
+    button {
+      padding: 6px 12px;
+      margin: 3px;
+      font-size: 13px;
+      background-color: #007bff;
+      color: white;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    button.clear { background-color: #dc3545; }
+    .table-container {
+      max-height: 70vh;
+      overflow-y: auto;
+      border: 1px solid #ccc;
+      background: #fff;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    th, td {
+      border: 1px solid #ccc;
+      padding: 8px;
+      text-align: left;
+    }
+    th {
+      background-color: #eee;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    td[contenteditable="true"] {
+      background-color: #ffffe0;
+    }
+    .stats, .exclude-section, .report-display {
+      margin-bottom: 15px;
+      background: #fff;
+      padding: 10px;
+      border: 1px solid #ccc;
+    }
+    .stats div { margin: 5px 0; }
+    input.inline-input {
+      width: 100%;
+      border: none;
+      background: #ffffe0;
+      font-size: 14px;
+      padding: 4px;
+      box-sizing: border-box;
+    }
+    .input-section {
+      margin-top: 20px;
+    }
+    .report-display {
+      font-family: monospace;
+      white-space: pre;
+      background: #f0f0f0;
+      padding: 12px;
+      border-radius: 4px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="top-panel">
+<div>
+  <button id="toggleExcludeBtn" onclick="toggleSection('excludeSection', this)">Bật Đại lý loại bỏ</button>
+  <button id="toggleStatsBtn" onclick="toggleSection('statsPanel', this)">Bật Thống kê</button>
+  <button class="clear" onclick="clearAll()">Xóa tất cả</button>
+  <button onclick="copyTable()">Sao chép bảng</button>
+</div>
+
+    <!-- Loại bỏ đại lý -->
+    <div class="exclude-section" id="excludeSection" style="display:none;">
+      <label><strong>Danh sách loại bỏ đại lý (cách nhau bằng dấu phẩy):</strong></label>
+      <input type="text" id="excludeAgents" placeholder="Ví dụ: dwgg01, dl, zkseo02" oninput="saveExcludeAndRefresh()">
+    </div>
+
+    <!-- Thống kê -->
+  <div class="stats" id="statsPanel" style="display:none;">
+  <div>
+    <label><strong>Thời gian thống kê:</strong></label><br>
+    <input type="text" id="statsRange" placeholder="dd/mm/yyyy HH:MM ~ HH:MM" oninput="refreshTable()">
+  </div>
+</div>
+
+    <!-- Báo cáo dạng copy -->
+    <div class="report-display" id="reportDisplay"></div>
+  </div>
+
+  <div class="content">
+    <!-- Dán dữ liệu -->
+    <div class="input-section">
+      <label><strong>Dữ liệu người dùng (dán ở đây):</strong></label>
+      <textarea id="inputText" placeholder="Dán dữ liệu dạng block..." rows="6"></textarea>
+    </div>
+
+    <div class="table-container">
+      <table id="resultTable">
+        <thead>
+          <tr>
+            <th>会员名</th>
+            <th>真实姓名</th>
+            <th>代理</th>
+            <th>Số Điện Thoại</th>
+            <th>新增时间</th>
+            <th>NỘI DUNG CUỘC GỌI</th>
+            <th>Ghi Chú</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <datalist id="callOptions">
+    <option value="ĐÃ NẠP TIỀN">
+    <option value="KHÔNG NGHE MÁY">
+    <option value="NGHE MÁY">
+    <option value="SĐT KHỐNG">
+  </datalist>
+
+  <script>
+    const STORAGE_KEY = "userData";
+    const STORAGE_EXCLUDE = "excludeAgents";
+
+    window.addEventListener("load", () => {
+      const savedExclude = localStorage.getItem(STORAGE_EXCLUDE) || "";
+      document.getElementById("excludeAgents").value = savedExclude;
+      refreshTable();
+    });
+
+    document.getElementById('inputText').addEventListener('paste', function (e) {
+      e.preventDefault();
+      const pasteData = (e.clipboardData || window.clipboardData).getData('text');
+      processData(pasteData);
+      this.value = '';
+    });
+
+    function processData(input) {
+      let saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      const rows = input.split(/\n\s*在线|\n\s*离线/).filter(block => block.includes('会员名'));
+
+      rows.forEach(block => {
+        const user = extractValue(block, /会员名：(.+)/);
+        const name = extractValue(block, /真实姓名：(.+)/);
+        const agent = extractValue(block, /代理：(.+)/);
+        const time = extractValue(block, /新增时间：(.+)/);
+        const depositStr = extractValue(block, /存款总额：(.+)/).replace(/,/g, '');
+        const depositAmount = parseFloat(depositStr) || 0;
+        const note = depositAmount > 0 ? 'ĐÃ NẠP TIỀN' : '';
+
+        if (!user) return;
+        if (!saved.some(item => item.user === user)) {
+          saved.push({ user, name, agent, time, note, phone: "", ghiChu: "" });
+        }
+      });
+
+      saved.sort((a, b) => parseCustomDate(a.time) - parseCustomDate(b.time));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+      refreshTable();
+    }
+
+    function saveExcludeAndRefresh() {
+      const excludeValue = document.getElementById("excludeAgents").value;
+      localStorage.setItem(STORAGE_EXCLUDE, excludeValue);
+      refreshTable();
+    }
+
+    function refreshTable() {
+      const excludes = document.getElementById('excludeAgents').value
+        .split(',')
+        .map(e => e.trim().toLowerCase())
+        .filter(e => e);
+
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      const filtered = saved.filter(item => !excludes.includes(item.agent.toLowerCase()));
+
+      renderTable(filtered);
+      updateStats(filtered);
+    }
+
+    function renderTable(data) {
+      const tbody = document.querySelector('#resultTable tbody');
+      tbody.innerHTML = '';
+
+      data.forEach(({ user, name, agent, phone, time, note, ghiChu }) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${user}</td>
+          <td>${name}</td>
+          <td>${agent}</td>
+          <td contenteditable="true" onblur="updateField('${user}', 'phone', this.innerText)">${phone || ''}</td>
+          <td>${time}</td>
+          <td>
+            <input list="callOptions" class="inline-input" value="${note || ''}" 
+              onblur="updateField('${user}', 'note', this.value)">
+          </td>
+          <td contenteditable="true" onblur="updateField('${user}', 'ghiChu', this.innerText)">${ghiChu || ''}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function updateField(user, field, value) {
+      let saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      saved = saved.map(item => item.user === user ? { ...item, [field]: value.trim() } : item);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+      refreshTable();
+    }
+function updateStats(data) {
+  const totalCount = data.length;
+  const answered = data.filter(i => i.note === "NGHE MÁY").length;
+  const notAnswered = data.filter(i => i.note === "KHÔNG NGHE MÁY").length;
+  const invalid = data.filter(i => i.note === "SĐT KHỐNG").length;
+  const deposit = data.filter(i => i.note === "ĐÃ NẠP TIỀN").length;
+
+  // Không còn cập nhật các span vì đã xóa khỏi HTML
+
+  // Tạo nội dung báo cáo để copy (giữ nguyên định dạng bạn muốn)
+  const statsRange = document.getElementById("statsRange").value.trim() || "dd/mm/yyyy HH:MM ~ HH:MM";
+  const reportText = `${statsRange}
+拨打人数: ${totalCount}
+接通人数: ${answered}
+未接通: ${notAnswered}
+空号: ${invalid}
+充值账户数: ${deposit}`;
+
+  const reportDisplay = document.getElementById("reportDisplay");
+  if (document.getElementById("statsPanel").style.display !== "none") {
+    reportDisplay.style.display = "block";
+    reportDisplay.textContent = reportText;
+  } else {
+    reportDisplay.style.display = "none";
+  }
+}
+
+    function clearAll() {
+      localStorage.removeItem(STORAGE_KEY);
+      document.querySelector('#resultTable tbody').innerHTML = '';
+      updateStats([]);
+    }
+
+    function toggleSection(id, btn) {
+      const el = document.getElementById(id);
+      if (el.style.display === "none") {
+        el.style.display = "block";
+        btn.innerText = btn.innerText.replace("Bật", "Tắt");
+      } else {
+        el.style.display = "none";
+        btn.innerText = btn.innerText.replace("Tắt", "Bật");
+      }
+      // Cập nhật lại báo cáo sau khi toggle
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      const excludes = document.getElementById('excludeAgents').value
+        .split(',')
+        .map(e => e.trim().toLowerCase())
+        .filter(e => e);
+      const filtered = saved.filter(item => !excludes.includes(item.agent.toLowerCase()));
+      updateStats(filtered);
+    }
+
+    function extractValue(text, regex) {
+      const match = text.match(regex);
+      return match ? match[1].trim() : '';
+    }
+
+    function parseCustomDate(dateStr) {
+      const parts = dateStr.trim().split(/[- :]/);
+      const year = 2000 + parseInt(parts[0], 10);
+      const month = parseInt(parts[1], 10) - 1;
+      const day = parseInt(parts[2], 10);
+      const hour = parseInt(parts[3], 10);
+      const minute = parseInt(parts[4], 10);
+      return new Date(year, month, day, hour, minute);
+    }
+function copyTable() {
+  const table = document.getElementById('resultTable');
+  let tsv = '';
+  
+  // Lấy tiêu đề
+  const headers = Array.from(table.querySelectorAll('thead th'))
+                       .map(th => th.innerText.trim());
+  tsv += headers.join('\t') + '\n';
+  
+  // Lấy dữ liệu
+  const rows = table.querySelectorAll('tbody tr');
+  rows.forEach(tr => {
+    const cells = Array.from(tr.querySelectorAll('td')).map(td => {
+      const input = td.querySelector('input');
+      return input ? input.value.trim() : td.innerText.trim();
+    });
+    tsv += cells.join('\t') + '\n';
+  });
+
+  // Copy vào clipboard
+  navigator.clipboard.writeText(tsv).then(() => {
+    alert('Đã sao chép toàn bộ bảng! Bạn có thể dán vào Excel hoặc Google Sheet.');
+  }).catch(err => {
+    console.error('Lỗi sao chép:', err);
+    alert('Sao chép thất bại. Vui lòng thử lại.');
+  });
+}
+  </script>
+</body>
+</html>
